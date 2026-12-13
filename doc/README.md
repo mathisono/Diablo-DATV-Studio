@@ -15,6 +15,8 @@
 - [Repository migration and validation record](MIGRATION.md)
 - [Headless architecture and API/source details](headless-ucode-control.md)
 - [LattePanda / DTA-2145 installation and QSV findings](lattepanda-dta-driver.md)
+- [W6CX video standards: ATEM 1080i59.94, ProView receivers and DTA-2145 SDI/ASI](w6cx-sdi-video-standards.md)
+- [DekTec ASI output and bounded hardware tests](asi-output.md)
 - [Credits and external dependency provenance](../CREDITS.md)
 
 ## Retained Portsdown backend notes
