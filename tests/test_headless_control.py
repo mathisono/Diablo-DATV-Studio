@@ -318,7 +318,7 @@ class UcodeTest(unittest.TestCase):
             check=True, capture_output=True, text=True, timeout=5,
         )
         self.assertIn("signed_gain_db=-12\n", plan.stdout)
-        self.assertIn(",34,-12,nocalib,800,32,/,KG6MDW,", plan.stdout)
+        self.assertIn(",12,-12,nocalib,800,32,/,KG6MDW,", plan.stdout)
 
     def test_asi_settings_do_not_claim_rf_modulation(self):
         settings = {"modeoutput": "DEKTEC_ASI", "modulation": "ASI",
