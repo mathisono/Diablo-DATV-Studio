@@ -304,6 +304,22 @@ class UcodeTest(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/config",
                                       {"service_name": "é" * 32})[0], 200)
 
+    def test_pluto_saved_attenuation_renders_one_signed_gain(self):
+        self.config.write_text(self.config.read_text() +
+                               "plutoip=pluto.test\nencoding=H264\n")
+        status, body = self.request("POST", "/api/config",
+                                    {"modeoutput": "PLUTO", "plutopwr": "12"})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(self.request("GET", "/api/config")[1])["config"]["plutopwr"], "12")
+        plan = subprocess.run(
+            [str(CONTROL / "pluto-plan.sh"), "--config", str(self.config),
+             "--firmware", "legacy", "--ts-capacity-bps", "1000000",
+             "--audio-bitrate-bps", "48000"],
+            check=True, capture_output=True, text=True, timeout=5,
+        )
+        self.assertIn("signed_gain_db=-12\n", plan.stdout)
+        self.assertIn(",12,-12,nocalib,800,32,/,KG6MDW,", plan.stdout)
+
     def test_asi_settings_do_not_claim_rf_modulation(self):
         settings = {"modeoutput": "DEKTEC_ASI", "modulation": "ASI",
                     "asi_device": "0", "asi_channel": "0", "asi_bitrate": "3071588"}

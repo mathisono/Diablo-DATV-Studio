@@ -4,6 +4,8 @@
 import json
 import os
 from pathlib import Path
+import statistics
+from array import array
 import subprocess
 import tempfile
 import threading
@@ -20,7 +22,8 @@ class H264TsTest(unittest.TestCase):
         self.folder = Path(self.tempdir.name)
 
     def encode(self, output, standard, audio=False, deinterlace=False,
-               video_encoder=None):
+               video_encoder=None, size=None, test_source_size=None,
+               input_sar=None, display_aspect=None, audio_processing=None):
         args = [
             str(ENCODER), "--source", "testsrc", "--output", str(output),
             "--standard", standard, "--video-bitrate", "800000",
@@ -34,6 +37,11 @@ class H264TsTest(unittest.TestCase):
             args += ["--deinterlace"]
         if video_encoder:
             args += ["--video-encoder", video_encoder]
+        for flag, value in (("--size", size), ("--test-source-size", test_source_size),
+                            ("--input-sar", input_sar), ("--display-aspect", display_aspect),
+                            ("--audio-processing", audio_processing)):
+            if value:
+                args += [flag, value]
         subprocess.run(args, check=True, capture_output=True, text=True, timeout=30)
 
     def probe(self, output):
@@ -88,10 +96,34 @@ class H264TsTest(unittest.TestCase):
         video, audio = program["streams"]
         self.assertEqual((video["codec_name"], video["width"], video["height"]),
                          ("h264", 720, 480))
+        self.assertEqual((video["sample_aspect_ratio"], video["display_aspect_ratio"]),
+                         ("8:9", "4:3"))
         self.assert_ntsc_cadence(output)
         self.assertEqual(video["id"], "0x1000")
         self.assertEqual(audio["codec_name"], "aac")
+        self.assertEqual(audio["sample_rate"], "48000")
         self.assertEqual(audio["id"], "0x1001")
+
+    def test_broadcast_audio_filter_is_bounded_and_optional(self):
+        processed = self.folder / "processed.ts"
+        unprocessed = self.folder / "unprocessed.ts"
+        self.encode(processed, "ntsc", audio=True)
+        self.encode(unprocessed, "ntsc", audio=True, audio_processing="off")
+
+        def level(output):
+            pcm = subprocess.run(
+                ["ffmpeg", "-v", "error", "-i", str(output), "-map", "0:a:0",
+                 "-ac", "1", "-ar", "48000", "-f", "s16le", "-"],
+                check=True, capture_output=True, timeout=30,
+            ).stdout
+            samples = array("h")
+            samples.frombytes(pcm)
+            return statistics.mean(abs(sample) for sample in samples), max(abs(sample) for sample in samples)
+
+        clean_mean, _ = level(unprocessed)
+        broadcast_mean, broadcast_peak = level(processed)
+        self.assertGreater(broadcast_mean, clean_mean * 1.2)
+        self.assertLess(broadcast_peak, 0.75 * 32767)
 
     def test_pal_video(self):
         output = self.folder / "pal.ts"
@@ -101,6 +133,60 @@ class H264TsTest(unittest.TestCase):
         video = self.probe(output)["streams"][0]
         self.assertEqual((video["width"], video["height"], video["avg_frame_rate"]),
                          (720, 576, "25/1"))
+        self.assertEqual((video["sample_aspect_ratio"], video["display_aspect_ratio"]),
+                         ("16:15", "4:3"))
+
+    def first_frame_gray(self, output):
+        result = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", str(output), "-frames:v", "1",
+             "-pix_fmt", "gray", "-f", "rawvideo", "-"],
+            check=True, capture_output=True, timeout=30,
+        )
+        self.assertEqual(len(result.stdout), 720 * 480)
+        return result.stdout
+
+    def test_wide_source_letterboxes_in_four_by_three_sd(self):
+        output = self.folder / "wide-to-sd.ts"
+        self.encode(output, "ntsc", test_source_size="640x360")
+        video = self.probe(output)["streams"][0]
+        self.assertEqual((video["sample_aspect_ratio"], video["display_aspect_ratio"]),
+                         ("8:9", "4:3"))
+        frame = self.first_frame_gray(output)
+        top = statistics.mean(frame[10 * 720 + 100:10 * 720 + 620])
+        middle = statistics.mean(frame[240 * 720 + 100:240 * 720 + 620])
+        self.assertLess(top, 25)
+        self.assertGreater(middle, top + 20)
+
+    def test_wide_sd_signals_wide_aspect_without_letterboxing(self):
+        output = self.folder / "wide-sd.ts"
+        self.encode(output, "ntsc", test_source_size="640x360",
+                    display_aspect="16:9")
+        video = self.probe(output)["streams"][0]
+        self.assertEqual((video["sample_aspect_ratio"], video["display_aspect_ratio"]),
+                         ("32:27", "16:9"))
+        frame = self.first_frame_gray(output)
+        top = statistics.mean(frame[10 * 720 + 100:10 * 720 + 620])
+        self.assertGreater(top, 25)
+
+    def test_hd_sizes_are_square_pixel_thirty_fps(self):
+        for size in ("1280x720", "1920x1080"):
+            with self.subTest(size=size):
+                output = self.folder / f"hd-{size}.ts"
+                self.encode(output, "ntsc", size=size)
+                video = self.probe(output)["streams"][0]
+                self.assertEqual((video["sample_aspect_ratio"],
+                                  video["display_aspect_ratio"], video["avg_frame_rate"]),
+                                 ("1:1", "16:9", "30/1"))
+                self.assert_decodes(output)
+
+    def test_anamorphic_composite_source_keeps_four_by_three(self):
+        output = self.folder / "analog-sd.ts"
+        self.encode(output, "ntsc", input_sar="8/9")
+        video = self.probe(output)["streams"][0]
+        self.assertEqual(video["display_aspect_ratio"], "4:3")
+        frame = self.first_frame_gray(output)
+        top = statistics.mean(frame[10 * 720 + 100:10 * 720 + 620])
+        self.assertGreater(top, 25)
 
     def test_auto_encoder_produces_valid_ntsc(self):
         output = self.folder / "ntsc-auto.ts"

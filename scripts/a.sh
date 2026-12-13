@@ -1525,8 +1525,20 @@ fi
         --video-bitrate "$BITRATE_VIDEO" --muxrate "$BITRATE_TS"
         --pmt-pid "$PIDPMT" --service-id "$SERVICEID" --service-provider "$SERVICE_PROVIDER" --service-name "$SERVICE_NAME"
         --gop "$IDRPERIOD" --video-encoder "$H264_ENCODER")
+      if [ "$FORMAT" == "16:9" ]; then
+        H264_ARGS+=(--display-aspect 16:9)
+      fi
       if [ "$MODE_INPUT" == "ANALOGCAM" ]; then
         H264_ARGS+=(--deinterlace)
+        # Composite video is anamorphic. Describe its source pixels before
+        # the encoder's aspect-preserving fit/pad step.
+        if [ "$VIDEO_STANDARD" == ntsc ]; then
+          if [ "$FORMAT" == "16:9" ]; then H264_ARGS+=(--input-sar 32/27)
+          else H264_ARGS+=(--input-sar 8/9); fi
+        else
+          if [ "$FORMAT" == "16:9" ]; then H264_ARGS+=(--input-sar 64/45)
+          else H264_ARGS+=(--input-sar 16/15); fi
+        fi
       fi
       if [ "$AUDIO_CARD" != 0 ]; then
         H264_ARGS+=(--audio-device "plughw:$AUDIO_CARD_NUMBER,0"
