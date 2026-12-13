@@ -9,7 +9,8 @@ Usage: h264_ts_ffmpeg.sh --source /dev/videoN|testsrc --output PATH|udp://HOST:P
        --video-bitrate BPS --muxrate BPS [options]
 
 Options:
-  --standard ntsc|pal      NTSC is 30000/1001 fps; PAL is 25 fps (default: ntsc)
+  --standard ntsc|pal      NTSC SD is 30000/1001 fps, NTSC HD is 30;
+                           PAL is 25 fps (default: ntsc)
   --size WIDTHxHEIGHT      Output size (default: 720x480 for NTSC, 720x576 for PAL)
   --audio-device ALSA      Optional ALSA capture device, e.g. plughw:1,0
                            Use testtone with testsrc for an offline audio test
@@ -25,6 +26,10 @@ Options:
   --input-format FORMAT     V4L2 camera format, e.g. mjpeg (default: driver choice)
   --capture-size WIDTHxHEIGHT  V4L2 capture size (default: driver choice)
   --capture-rate FPS        V4L2 capture frame rate (default: driver choice)
+  --input-sar N/D           Source sample aspect ratio (default: as signaled)
+  --display-aspect 4:3|16:9 Display aspect for 720-wide SD output (default: 4:3)
+  --audio-processing broadcast|off  Microphone high-pass/compressor/limiter (default: broadcast)
+  --test-source-size WIDTHxHEIGHT  Test-pattern input size (default: output size)
   --deinterlace            Deinterlace analog capture before encoding
   --duration SECONDS       Stop after this duration (useful for offline tests)
 EOF
@@ -55,10 +60,14 @@ capture_size=
 capture_rate=
 duration=
 deinterlace=false
+input_sar=
+display_aspect=4:3
+audio_processing=broadcast
+test_source_size=
 
 while (($#)); do
   case "$1" in
-    --source|--output|--standard|--size|--video-bitrate|--muxrate|--audio-device|--audio-bitrate|--audio-channels|--audio-rate|--pmt-pid|--service-id|--service-name|--service-provider|--gop|--video-encoder|--input-format|--capture-size|--capture-rate|--duration)
+    --source|--output|--standard|--size|--video-bitrate|--muxrate|--audio-device|--audio-bitrate|--audio-channels|--audio-rate|--pmt-pid|--service-id|--service-name|--service-provider|--gop|--video-encoder|--input-format|--capture-size|--capture-rate|--input-sar|--display-aspect|--audio-processing|--test-source-size|--duration)
       need_value "$@"
       case "$1" in
         --source) source_device=$2;;
@@ -80,6 +89,10 @@ while (($#)); do
         --input-format) input_format=$2;;
         --capture-size) capture_size=$2;;
         --capture-rate) capture_rate=$2;;
+        --input-sar) input_sar=$2;;
+        --display-aspect) display_aspect=$2;;
+        --audio-processing) audio_processing=$2;;
+        --test-source-size) test_source_size=$2;;
         --duration) duration=$2;;
       esac
       shift 2;;
@@ -96,6 +109,17 @@ case "$standard" in
   *) fail "unsupported standard: $standard";;
 esac
 [[ "$size" =~ ^[0-9]+x[0-9]+$ ]] || fail 'size must be WIDTHxHEIGHT'
+if [[ "$standard" == ntsc && ( "$size" == 1280x720 || "$size" == 1920x1080 ) ]]; then
+  frame_rate=30
+fi
+if [[ -n "$test_source_size" ]]; then
+  [[ "$source_device" == testsrc && "$test_source_size" =~ ^[0-9]+x[0-9]+$ ]] || fail 'test source size requires testsrc and WIDTHxHEIGHT'
+fi
+if [[ -n "$input_sar" ]]; then
+  [[ "$input_sar" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || fail 'input SAR must be a positive N/D ratio'
+fi
+case "$display_aspect" in 4:3|16:9) ;; *) fail 'display aspect must be 4:3 or 16:9';; esac
+case "$audio_processing" in broadcast|off) ;; *) fail 'audio processing must be broadcast or off';; esac
 if [[ -n "$capture_size" ]]; then
   [[ "$capture_size" =~ ^[0-9]+x[0-9]+$ ]] || fail 'capture size must be WIDTHxHEIGHT'
 fi
@@ -149,7 +173,7 @@ printf 'h264_ts_ffmpeg: using %s\n' "$ffmpeg_video_encoder" >&2
 
 ffmpeg_args=(-hide_banner -loglevel warning -nostdin)
 if [[ "$source_device" == testsrc ]]; then
-  ffmpeg_args+=(-f lavfi -i "testsrc2=size=$size:rate=$frame_rate")
+  ffmpeg_args+=(-f lavfi -i "testsrc2=size=${test_source_size:-$size}:rate=$frame_rate")
 else
   ffmpeg_args+=(-thread_queue_size 2048 -f v4l2)
   if [[ -n "$input_format" ]]; then ffmpeg_args+=(-input_format "$input_format"); fi
@@ -167,7 +191,19 @@ fi
 
 filter=
 if $deinterlace; then filter=yadif=mode=send_frame,; fi
-filter+="fps=$frame_rate,scale=${size/x/:}:flags=fast_bilinear,format=yuv420p"
+if [[ -n "$input_sar" ]]; then filter+="setsar=$input_sar,"; fi
+# SD 720x480/576 is anamorphic. Fit in a square-pixel display canvas before
+# encoding, then signal the appropriate SAR; never stretch a 16:9 input to 4:3.
+output_sar=1/1
+canvas_width=${size%x*}
+case "$standard:$size:$display_aspect" in
+  ntsc:720x480:4:3) output_sar=8/9; canvas_width=640;;
+  ntsc:720x480:16:9) output_sar=32/27; canvas_width=854;;
+  pal:720x576:4:3) output_sar=16/15; canvas_width=768;;
+  pal:720x576:16:9) output_sar=64/45; canvas_width=1024;;
+esac
+canvas_height=${size#*x}
+filter+="fps=$frame_rate,scale=w='trunc(min($canvas_width,$canvas_height*dar)/2)*2':h='trunc(min($canvas_height,$canvas_width/dar)/2)*2':flags=fast_bilinear,setsar=1,pad=$canvas_width:$canvas_height:(ow-iw)/2:(oh-ih)/2,scale=${size/x/:}:flags=fast_bilinear,setsar=$output_sar,format=yuv420p"
 ffmpeg_args+=(-map 0:v:0 -vf "$filter" -r "$frame_rate" -c:v "$ffmpeg_video_encoder")
 if [[ "$ffmpeg_video_encoder" == libx264 ]]; then
   ffmpeg_args+=(-preset ultrafast -tune zerolatency -profile:v baseline)
@@ -179,6 +215,9 @@ ffmpeg_args+=(-bf 0 -g "$gop" -b:v "$video_bitrate"
   -maxrate:v "$video_bitrate" -bufsize:v "$video_bitrate")
 if [[ -n "$audio_device" ]]; then
   ffmpeg_args+=(-map 1:a:0 -c:a aac -b:a "$audio_bitrate" -ac "$audio_channels" -ar 48000)
+  if [[ "$audio_processing" == broadcast ]]; then
+    ffmpeg_args+=(-af 'highpass=f=80,acompressor=threshold=0.178:ratio=3:attack=200:release=1500:makeup=1.585:knee=4:detection=rms:link=maximum,alimiter=limit=0.708:attack=5:release=150:level=0')
+  fi
 else
   ffmpeg_args+=(-an)
 fi

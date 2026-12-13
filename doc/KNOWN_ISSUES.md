@@ -18,7 +18,7 @@ card output and receiver/RF acceptance.
 | Four-source multiview | Browser layout and actual composite TS | Preview-derived, 5 fps, video only; not a production mixer |
 | DVB-S portable encoder | Assembly-equivalence and offline TS tests | Pi DMA/RF acceptance pending |
 | DATV-Express DVB-S2 QPSK | Native builds/offline I/Q; legacy interlock tests | USB/PTT/RF and new-GUI launcher pending |
-| Pluto / Lime / Streamer | Inherited code retained | New control plane routing and safe-off not qualified |
+| Pluto / Lime / Streamer | Inherited code retained; Pluto URL and TS-budget offline planner plus portable encoder tests | New control plane routing, firmware parser, positive gain and safe-off not qualified |
 | DTA-2145 ASI | Finite file and TANK SRT → card playout, stop/reopen and channel lock passed; pre-card TS analyzed | BNC disconnected; downstream signal/timing, full GUI routing and endurance pending |
 | Service metadata | GUI validation, TS generation, best-effort ASI svrename | Legacy passthrough may retain input tags; mismatch never blocks ASI |
 | Intel QSV | CQP H.264 and finite 720p TS work | Tested CBR/VBR/ICQ rejected; CQP can exceed TS budget |
